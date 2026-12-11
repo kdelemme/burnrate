@@ -15,6 +15,7 @@ import (
 	"slo-clickhouse/internal/chdb"
 	"slo-clickhouse/internal/config"
 	"slo-clickhouse/internal/httpapi"
+	"slo-clickhouse/internal/query"
 	"slo-clickhouse/internal/rollup"
 	"slo-clickhouse/internal/slo"
 	"slo-clickhouse/internal/sqlguard"
@@ -56,11 +57,14 @@ func run() error {
 		slo.ReaderPreviewer{Reader: reader},
 	)
 
+	watermarks := store.NewWatermarks(app)
+
 	handler := httpapi.NewRouter(httpapi.Deps{
 		Logger:      logger,
 		CORSOrigins: cfg.APICORSOrigins,
 		SLOs:        slos,
-		Rollup:      rollup.NewControl(store.NewWatermarks(app), cfg.RawRetention, nil),
+		Rollup:      rollup.NewControl(watermarks, cfg.RawRetention, nil),
+		Views:       query.NewService(slos, watermarks, app, query.WithLogger(logger)),
 		Ready: func(ctx context.Context) error {
 			if err := app.Ping(ctx); err != nil {
 				return fmt.Errorf("app conn: %w", err)

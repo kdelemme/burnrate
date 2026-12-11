@@ -29,6 +29,9 @@ type Deps struct {
 	// Rollup adds status.rollup to SLO responses and serves
 	// POST /api/v1/slos/{id}/backfill. Nil omits both.
 	Rollup RollupControl
+	// Views serves GET /api/v1/slos/summary, /slos/{id}/summary and
+	// /slos/{id}/timeseries. Nil leaves the routes unregistered.
+	Views QueryService
 }
 
 // NewRouter builds the HTTP handler with its middleware chain:
@@ -48,6 +51,9 @@ func NewRouter(deps Deps) http.Handler {
 	// Versioned API routes.
 	if deps.SLOs != nil {
 		sloHandlers{svc: deps.SLOs, rollup: deps.Rollup, logger: deps.Logger}.register(mux)
+	}
+	if deps.Views != nil {
+		viewHandlers{svc: deps.Views, logger: deps.Logger}.register(mux)
 	}
 
 	// Unknown API paths get the uniform JSON error instead of the mux's
