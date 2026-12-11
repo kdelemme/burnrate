@@ -1,0 +1,136 @@
+# Local stack. Profiles:
+#   (default)  clickhouse, migrate, datagen       -> `make up`
+#   app        + api, worker (web: Phase 5)       -> `make up-all`
+# Values come from .env when present, else the dev defaults below (DEV ONLY).
+name: slo-clickhouse
+
+x-go-build: &go-build
+  context: .
+  dockerfile: go.Dockerfile
+
+x-common-env: &common-env
+  TZ: UTC
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  CLICKHOUSE_ADDR: clickhouse:9000
+
+x-admin-env: &admin-env
+  CLICKHOUSE_ADMIN_USER: ${CLICKHOUSE_ADMIN_USER:-admin}
+  CLICKHOUSE_ADMIN_PASSWORD: ${CLICKHOUSE_ADMIN_PASSWORD:-admin_dev_password}
+
+x-slo-env: &slo-env
+  SLO_APP_USER: ${SLO_APP_USER:-slo_app}
+  SLO_APP_PASSWORD: ${SLO_APP_PASSWORD:-slo_app_dev_password}
+  SLO_READER_USER: ${SLO_READER_USER:-slo_reader}
+  SLO_READER_PASSWORD: ${SLO_READER_PASSWORD:-slo_reader_dev_password}
+  SLO_SOURCE_DATABASES: ${SLO_SOURCE_DATABASES:-logs}
+  SLO_RAW_RETENTION: ${SLO_RAW_RETENTION:-35d}
+  SLO_ROLLUP_INTERVAL: ${SLO_ROLLUP_INTERVAL:-1m}
+  SLO_ROLLUP_DELAY: ${SLO_ROLLUP_DELAY:-1m}
+  SLO_ROLLUP_OVERLAP: ${SLO_ROLLUP_OVERLAP:-5m}
+  SLO_BACKFILL_CHUNK: ${SLO_BACKFILL_CHUNK:-24h}
+  SLO_BACKFILL_BUDGET: ${SLO_BACKFILL_BUDGET:-40s}
+
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8.61.11 # 26.8 LTS; keep in sync with internal/chtest
+    environment:
+      TZ: UTC
+      # Admin user with SQL access management (replaces the `default` user).
+      CLICKHOUSE_USER: ${CLICKHOUSE_ADMIN_USER:-admin}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_ADMIN_PASSWORD:-admin_dev_password}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - ./deploy/clickhouse/initdb:/docker-entrypoint-initdb.d:ro
+      - ./deploy/clickhouse/config.d/timezone.xml:/etc/clickhouse-server/config.d/timezone.xml:ro
+      - clickhouse-data:/var/lib/clickhouse
+    ports:
+      - "127.0.0.1:8123:8123" # HTTP
+      - "127.0.0.1:9000:9000" # native
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    healthcheck:
+      # Healthy once init scripts have run (last init object exists).
+      test:
+        - CMD-SHELL
+        - >-
+          clickhouse-client --user "$$CLICKHOUSE_USER" --password "$$CLICKHOUSE_PASSWORD"
+          --query "SELECT throwIf(count() = 0, 'init pending') FROM system.tables WHERE database = 'logs' AND name = 'http_requests'"
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 5s
+
+  migrate:
+    build:
+      <<: *go-build
+      args:
+        TARGET: tools/migrate
+    image: slo-clickhouse/migrate:dev
+    command: ["up"]
+    environment:
+      <<: [*common-env, *admin-env]
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    restart: "no"
+
+  datagen:
+    build:
+      <<: *go-build
+      args:
+        TARGET: tools/datagen
+    image: slo-clickhouse/datagen:dev
+    environment:
+      <<: [*common-env, *admin-env]
+      DATAGEN_SEED_DAYS: ${DATAGEN_SEED_DAYS:-35}
+      DATAGEN_RPS: ${DATAGEN_RPS:-10}
+      DATAGEN_INCIDENTS: ${DATAGEN_INCIDENTS:-}
+      DATAGEN_LISTEN_ADDR: ":8090"
+    ports:
+      - "127.0.0.1:8090:8090" # POST /incident
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  api:
+    profiles: [app]
+    build:
+      <<: *go-build
+      args:
+        TARGET: apps/api
+    image: slo-clickhouse/api:dev
+    environment:
+      <<: [*common-env, *slo-env]
+      API_LISTEN_ADDR: ":8080"
+      API_CORS_ORIGINS: ${API_CORS_ORIGINS:-http://localhost:5173}
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  worker:
+    profiles: [app]
+    build:
+      <<: *go-build
+      args:
+        TARGET: apps/worker
+    image: slo-clickhouse/worker:dev
+    environment:
+      <<: [*common-env, *slo-env]
+      WORKER_LISTEN_ADDR: ":8081"
+    ports:
+      - "127.0.0.1:8081:8081" # GET /healthz
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # web: added in Phase 5 (nginx-served build, port 3000, profile app).
+
+volumes:
+  clickhouse-data:

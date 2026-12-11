@@ -1,0 +1,9 @@
+# Default build-context excludes. go.Dockerfile has its own, stricter
+# go.Dockerfile.dockerignore (BuildKit picks <Dockerfile>.dockerignore first).
+.git
+.claude
+.env
+**/node_modules
+**/dist
+bin
+coverage

@@ -1,0 +1,14 @@
+{
+  "name": "slo-clickhouse",
+  "private": true,
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "web:dev": "pnpm --filter web dev",
+    "web:build": "pnpm --filter web build",
+    "web:test": "pnpm --filter web test",
+    "web:lint": "pnpm --filter web lint"
+  }
+}

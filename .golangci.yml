@@ -1,0 +1,61 @@
+# golangci-lint v2 configuration.
+version: "2"
+
+run:
+  # Also lint integration-tagged tests.
+  build-tags:
+    - integration
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - gosec
+    - govet
+    - nolintlint
+    - revive
+    - staticcheck
+  settings:
+    gosec:
+      # G201/G202 (SQL built with fmt/concatenation) are expected where
+      # validated identifiers and SQL fragments are spliced into ClickHouse
+      # queries (internal/rollup, internal/query, tools/datagen). Each such
+      # site carries `//nolint:gosec // <reason>` instead of a blanket exclude.
+      excludes: []
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    revive:
+      rules:
+        - name: exported
+        - name: package-comments
+        - name: var-naming
+        - name: indent-error-flow
+        - name: errorf
+        - name: error-return
+        - name: error-strings
+        - name: error-naming
+        - name: receiver-naming
+        - name: increment-decrement
+        - name: unused-parameter
+        - name: unreachable-code
+        - name: redefines-builtin-id
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: time-naming
+        - name: blank-imports
+        - name: dot-imports
+        - name: range
+        - name: superfluous-else
+  exclusions:
+    presets:
+      - std-error-handling
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - slo-clickhouse

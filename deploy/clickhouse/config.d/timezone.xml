@@ -1,0 +1,5 @@
+<!-- All server-side time functions and DateTime columns without an explicit
+     timezone use UTC (see plan: "UTC everywhere"). -->
+<clickhouse>
+    <timezone>UTC</timezone>
+</clickhouse>

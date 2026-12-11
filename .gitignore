@@ -1,0 +1,15 @@
+# Local planning docs (not versioned for now)
+.claude/plan/
+
+# Dependencies and build output
+node_modules/
+dist/
+bin/
+coverage/
+*.tsbuildinfo
+
+# Local environment (copy from .env.example)
+.env
+
+# OS / editor noise
+.DS_Store

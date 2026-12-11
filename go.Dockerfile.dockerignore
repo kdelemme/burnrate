@@ -1,0 +1,12 @@
+# Build context for go.Dockerfile: Go sources only.
+.git
+.claude
+.env
+**/node_modules
+**/dist
+bin
+coverage
+apps/web
+deploy
+**/*_test.go
+*.md
