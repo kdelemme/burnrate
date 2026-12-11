@@ -1,6 +1,6 @@
 # Local stack. Profiles:
 #   (default)  clickhouse, migrate, datagen       -> `make up`
-#   app        + api, worker (web: Phase 5)       -> `make up-all`
+#   app        + api, worker, web (:3000)         -> `make up-all`
 # Values come from .env when present, else the dev defaults below (DEV ONLY).
 name: slo-clickhouse
 
@@ -130,7 +130,18 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
 
-  # web: added in Phase 5 (nginx-served build, port 3000, profile app).
+  web:
+    profiles: [app]
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    image: slo-clickhouse/web:dev
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:80" # nginx: SPA + /api/ proxy to api:8080
+    depends_on:
+      api:
+        condition: service_started
+    restart: unless-stopped
 
 volumes:
   clickhouse-data:
