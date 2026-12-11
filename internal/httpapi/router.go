@@ -13,8 +13,8 @@ import (
 // are served unprefixed.
 const APIPrefix = "/api/v1"
 
-// Deps are the router's dependencies. Later phases add services here (SLOs,
-// queries, alerting) and register their routes in NewRouter.
+// Deps are the router's dependencies. Later phases add services here (queries,
+// alerting) and register their routes in NewRouter.
 type Deps struct {
 	Logger *slog.Logger
 	// Ready reports whether downstream dependencies (ClickHouse) are reachable.
@@ -24,6 +24,8 @@ type Deps struct {
 	CORSOrigins []string
 	// ReadyTimeout bounds the readiness check (default 2s).
 	ReadyTimeout time.Duration
+	// SLOs serves /api/v1/slos. Nil leaves the routes unregistered.
+	SLOs SLOService
 }
 
 // NewRouter builds the HTTP handler with its middleware chain:
@@ -40,8 +42,10 @@ func NewRouter(deps Deps) http.Handler {
 	mux.HandleFunc("GET /healthz", handleHealthz)
 	mux.HandleFunc("GET /readyz", handleReadyz(deps))
 
-	// Versioned API routes are registered here as phases add them, e.g.
-	// mux.HandleFunc("GET "+APIPrefix+"/slos", ...).
+	// Versioned API routes.
+	if deps.SLOs != nil {
+		sloHandlers{svc: deps.SLOs, logger: deps.Logger}.register(mux)
+	}
 
 	// Unknown API paths get the uniform JSON error instead of the mux's
 	// plain-text 404.

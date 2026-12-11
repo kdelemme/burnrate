@@ -15,6 +15,9 @@ import (
 	"slo-clickhouse/internal/chdb"
 	"slo-clickhouse/internal/config"
 	"slo-clickhouse/internal/httpapi"
+	"slo-clickhouse/internal/slo"
+	"slo-clickhouse/internal/sqlguard"
+	"slo-clickhouse/internal/store"
 )
 
 func main() {
@@ -46,9 +49,16 @@ func run() error {
 	}
 	defer func() { _ = reader.Close() }()
 
+	slos := slo.NewService(
+		store.NewDefinitions(app),
+		sqlguard.New(reader, cfg.SourceDatabases),
+		slo.ReaderPreviewer{Reader: reader},
+	)
+
 	handler := httpapi.NewRouter(httpapi.Deps{
 		Logger:      logger,
 		CORSOrigins: cfg.APICORSOrigins,
+		SLOs:        slos,
 		Ready: func(ctx context.Context) error {
 			if err := app.Ping(ctx); err != nil {
 				return fmt.Errorf("app conn: %w", err)
