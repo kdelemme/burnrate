@@ -25,6 +25,16 @@ type SLOService interface {
 	ValidateIndicator(ctx context.Context, ind slo.Indicator) (slo.PreviewResult, error)
 }
 
+// RollupControl exposes rollup progress and forced backfills
+// (rollup.Control).
+type RollupControl interface {
+	// Status returns the rollup status of each definition's current revision.
+	Status(ctx context.Context, defs []slo.SLO) (map[uuid.UUID]slo.RollupStatus, error)
+	// ForceBackfill resets the current revision's watermark so the worker
+	// recomputes the whole window.
+	ForceBackfill(ctx context.Context, def slo.SLO) (slo.RollupStatus, error)
+}
+
 // maxBodyBytes bounds request bodies.
 const maxBodyBytes = 1 << 20
 
@@ -36,6 +46,7 @@ type sloList struct {
 // sloHandlers serves /api/v1/slos.
 type sloHandlers struct {
 	svc    SLOService
+	rollup RollupControl // optional
 	logger *slog.Logger
 }
 
@@ -46,6 +57,37 @@ func (h sloHandlers) register(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+APIPrefix+"/slos/{id}", h.get)
 	mux.HandleFunc("PUT "+APIPrefix+"/slos/{id}", h.update)
 	mux.HandleFunc("DELETE "+APIPrefix+"/slos/{id}", h.delete)
+	if h.rollup != nil {
+		mux.HandleFunc("POST "+APIPrefix+"/slos/{id}/backfill", h.backfill)
+	}
+}
+
+// withStatus attaches status.rollup to each SLO when a RollupControl is
+// configured.
+func (h sloHandlers) withStatus(ctx context.Context, items []slo.SLO) error {
+	if h.rollup == nil || len(items) == 0 {
+		return nil
+	}
+	st, err := h.rollup.Status(ctx, items)
+	if err != nil {
+		return fmt.Errorf("rollup status: %w", err)
+	}
+	for i := range items {
+		if rs, ok := st[items[i].ID]; ok {
+			items[i].Status = &slo.Status{Rollup: &rs}
+		}
+	}
+	return nil
+}
+
+// respondSLO writes one SLO with its status.
+func (h sloHandlers) respondSLO(w http.ResponseWriter, r *http.Request, code int, s slo.SLO) {
+	items := []slo.SLO{s}
+	if err := h.withStatus(r.Context(), items); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	writeJSON(w, code, items[0])
 }
 
 func (h sloHandlers) list(w http.ResponseWriter, r *http.Request) {
@@ -56,6 +98,10 @@ func (h sloHandlers) list(w http.ResponseWriter, r *http.Request) {
 	}
 	if items == nil {
 		items = []slo.SLO{}
+	}
+	if err := h.withStatus(r.Context(), items); err != nil {
+		h.fail(w, r, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, sloList{Items: items})
 }
@@ -71,7 +117,7 @@ func (h sloHandlers) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Location", APIPrefix+"/slos/"+out.ID.String())
-	writeJSON(w, http.StatusCreated, out)
+	h.respondSLO(w, r, http.StatusCreated, out)
 }
 
 func (h sloHandlers) get(w http.ResponseWriter, r *http.Request) {
@@ -84,7 +130,7 @@ func (h sloHandlers) get(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, out)
+	h.respondSLO(w, r, http.StatusOK, out)
 }
 
 func (h sloHandlers) update(w http.ResponseWriter, r *http.Request) {
@@ -101,7 +147,7 @@ func (h sloHandlers) update(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, out)
+	h.respondSLO(w, r, http.StatusOK, out)
 }
 
 func (h sloHandlers) delete(w http.ResponseWriter, r *http.Request) {
@@ -114,6 +160,28 @@ func (h sloHandlers) delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// backfill forces a recompute of the current revision: the watermark is reset
+// to the backfill start and the worker picks it up on its next cycle. It
+// returns 202 with the SLO and its reset rollup status.
+func (h sloHandlers) backfill(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	def, err := h.svc.Get(r.Context(), id)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	st, err := h.rollup.ForceBackfill(r.Context(), def)
+	if err != nil {
+		h.fail(w, r, fmt.Errorf("force backfill: %w", err))
+		return
+	}
+	def.Status = &slo.Status{Rollup: &st}
+	writeJSON(w, http.StatusAccepted, def)
 }
 
 // validate checks an indicator and previews its last-hour good/total. The

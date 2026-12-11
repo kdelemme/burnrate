@@ -52,6 +52,24 @@ type SLO struct {
 	BudgetingMethod BudgetingMethod `json:"budgetingMethod"`
 	CreatedAt       time.Time       `json:"createdAt"`
 	UpdatedAt       time.Time       `json:"updatedAt"`
+	// Status is read-only runtime state attached by the API; it is not
+	// stored and is dropped from input by Normalize.
+	Status *Status `json:"status,omitempty"`
+}
+
+// Status is the read-only runtime state of an SLO in API responses.
+type Status struct {
+	Rollup *RollupStatus `json:"rollup,omitempty"`
+}
+
+// RollupStatus is the rollup progress of the SLO's current revision.
+type RollupStatus struct {
+	Revision uint32 `json:"revision"`
+	// ProcessedUntil is the exclusive end of the rolled-up range; nil until
+	// the worker has started the revision's backfill.
+	ProcessedUntil *time.Time `json:"processedUntil"`
+	// BackfillComplete is set once the backfill reached the live edge.
+	BackfillComplete bool `json:"backfillComplete"`
 }
 
 // Indicator defines good and total events from SQL fragments over a source
@@ -104,8 +122,9 @@ type TimeWindow struct {
 
 // Normalize trims surrounding whitespace from every user-entered string so
 // that whitespace-only edits neither fail validation differently nor bump the
-// revision.
+// revision. It also drops the read-only Status.
 func (s SLO) Normalize() SLO {
+	s.Status = nil // read-only
 	s.Name = strings.TrimSpace(s.Name)
 	s.Description = strings.TrimSpace(s.Description)
 	s.Indicator = s.Indicator.Normalize()

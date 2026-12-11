@@ -349,3 +349,122 @@ func TestSLORoutesAbsentWithoutService(t *testing.T) {
 		t.Errorf("status = %d, want 404 when no SLO service is configured", rec.Code)
 	}
 }
+
+// fakeRollup returns canned rollup statuses and records forced backfills.
+type fakeRollup struct {
+	status   map[uuid.UUID]slo.RollupStatus
+	err      error
+	forced   []slo.SLO
+	statusIn [][]uuid.UUID
+}
+
+func (f *fakeRollup) Status(_ context.Context, defs []slo.SLO) (map[uuid.UUID]slo.RollupStatus, error) {
+	ids := make([]uuid.UUID, len(defs))
+	for i, d := range defs {
+		ids[i] = d.ID
+	}
+	f.statusIn = append(f.statusIn, ids)
+	if f.err != nil {
+		return nil, f.err
+	}
+	out := map[uuid.UUID]slo.RollupStatus{}
+	for _, d := range defs {
+		if st, ok := f.status[d.ID]; ok {
+			out[d.ID] = st
+		} else {
+			out[d.ID] = slo.RollupStatus{Revision: d.Revision}
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeRollup) ForceBackfill(_ context.Context, def slo.SLO) (slo.RollupStatus, error) {
+	if f.err != nil {
+		return slo.RollupStatus{}, f.err
+	}
+	f.forced = append(f.forced, def)
+	from := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
+	return slo.RollupStatus{Revision: def.Revision, ProcessedUntil: &from}, nil
+}
+
+func newRollupRouter(svc SLOService, rollup RollupControl) http.Handler {
+	return NewRouter(Deps{
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		SLOs:   svc,
+		Rollup: rollup,
+	})
+}
+
+func TestRollupStatusInResponses(t *testing.T) {
+	svc := newFakeSLOService()
+	rollup := &fakeRollup{status: map[uuid.UUID]slo.RollupStatus{}}
+	h := newRollupRouter(svc, rollup)
+
+	// Created: no watermark yet → processedUntil null.
+	rec := request(t, h, http.MethodPost, APIPrefix+"/slos", docExample)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	if !strings.Contains(rec.Body.String(), `"status":{"rollup":{"revision":1,"processedUntil":null,"backfillComplete":false}}`) {
+		t.Errorf("create body = %s", rec.Body)
+	}
+	created := decode[slo.SLO](t, rec)
+
+	until := time.Date(2026, 12, 11, 10, 4, 0, 0, time.UTC)
+	rollup.status[created.ID] = slo.RollupStatus{Revision: 1, ProcessedUntil: &until, BackfillComplete: true}
+	want := `"status":{"rollup":{"revision":1,"processedUntil":"2026-12-11T10:04:00Z","backfillComplete":true}}`
+
+	path := APIPrefix + "/slos/" + created.ID.String()
+	if rec = request(t, h, http.MethodGet, path, ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("GET = %d %s", rec.Code, rec.Body)
+	}
+	if rec = request(t, h, http.MethodGet, APIPrefix+"/slos", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("list = %d %s", rec.Code, rec.Body)
+	}
+
+	// A fetched SLO, status included, can be PUT back; the response carries
+	// the current status (slo.Normalize drops the input's).
+	fetched := request(t, h, http.MethodGet, path, "").Body.String()
+	if rec = request(t, h, http.MethodPut, path, fetched); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+		t.Fatalf("PUT = %d %s", rec.Code, rec.Body)
+	}
+
+	rollup.err = errors.New("watermarks unreachable")
+	if rec = request(t, h, http.MethodGet, path, ""); rec.Code != http.StatusInternalServerError {
+		t.Errorf("GET with rollup failure = %d, want 500", rec.Code)
+	}
+}
+
+func TestForceBackfill(t *testing.T) {
+	svc := newFakeSLOService()
+	rollup := &fakeRollup{}
+	h := newRollupRouter(svc, rollup)
+	created := decode[slo.SLO](t, request(t, h, http.MethodPost, APIPrefix+"/slos", docExample))
+
+	rec := request(t, h, http.MethodPost, APIPrefix+"/slos/"+created.ID.String()+"/backfill", "")
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("backfill = %d %s", rec.Code, rec.Body)
+	}
+	if len(rollup.forced) != 1 || rollup.forced[0].ID != created.ID || rollup.forced[0].Revision != 1 {
+		t.Errorf("forced = %+v", rollup.forced)
+	}
+	got := decode[slo.SLO](t, rec)
+	if got.ID != created.ID || got.Status == nil || got.Status.Rollup == nil ||
+		got.Status.Rollup.BackfillComplete || got.Status.Rollup.ProcessedUntil == nil {
+		t.Errorf("backfill body = %s", rec.Body)
+	}
+
+	for _, p := range []string{"/slos/" + uuid.NewString() + "/backfill", "/slos/nope/backfill"} {
+		rec = request(t, h, http.MethodPost, APIPrefix+p, "")
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s = %d, want 404", p, rec.Code)
+		}
+		assertErrorCode(t, rec, CodeNotFound)
+	}
+
+	// Without a rollup control the route is not registered.
+	rec = request(t, newSLORouter(svc), http.MethodPost, APIPrefix+"/slos/"+created.ID.String()+"/backfill", "")
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("without rollup: %d, want 404", rec.Code)
+	}
+}

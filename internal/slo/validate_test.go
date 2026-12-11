@@ -105,9 +105,10 @@ func TestNormalizeTrims(t *testing.T) {
 	s.Indicator.Good = "\n status < 500 \t"
 	s.Indicator.Source.Table = " logs.http_requests "
 	s.TimeWindow.Duration = " 30d"
+	s.Status = &Status{Rollup: &RollupStatus{Revision: 9, BackfillComplete: true}}
 	n := s.Normalize()
 	if n.Name != "API" || n.Indicator.Good != "status < 500" || n.Indicator.Source.Table != "logs.http_requests" ||
-		n.TimeWindow.Duration != "30d" {
+		n.TimeWindow.Duration != "30d" || n.Status != nil {
 		t.Errorf("Normalize = %+v", n)
 	}
 	if !n.Indicator.Equal(validSLO().Indicator) {

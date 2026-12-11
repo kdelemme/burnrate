@@ -26,6 +26,9 @@ type Deps struct {
 	ReadyTimeout time.Duration
 	// SLOs serves /api/v1/slos. Nil leaves the routes unregistered.
 	SLOs SLOService
+	// Rollup adds status.rollup to SLO responses and serves
+	// POST /api/v1/slos/{id}/backfill. Nil omits both.
+	Rollup RollupControl
 }
 
 // NewRouter builds the HTTP handler with its middleware chain:
@@ -44,7 +47,7 @@ func NewRouter(deps Deps) http.Handler {
 
 	// Versioned API routes.
 	if deps.SLOs != nil {
-		sloHandlers{svc: deps.SLOs, logger: deps.Logger}.register(mux)
+		sloHandlers{svc: deps.SLOs, rollup: deps.Rollup, logger: deps.Logger}.register(mux)
 	}
 
 	// Unknown API paths get the uniform JSON error instead of the mux's

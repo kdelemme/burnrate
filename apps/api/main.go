@@ -15,6 +15,7 @@ import (
 	"slo-clickhouse/internal/chdb"
 	"slo-clickhouse/internal/config"
 	"slo-clickhouse/internal/httpapi"
+	"slo-clickhouse/internal/rollup"
 	"slo-clickhouse/internal/slo"
 	"slo-clickhouse/internal/sqlguard"
 	"slo-clickhouse/internal/store"
@@ -59,6 +60,7 @@ func run() error {
 		Logger:      logger,
 		CORSOrigins: cfg.APICORSOrigins,
 		SLOs:        slos,
+		Rollup:      rollup.NewControl(store.NewWatermarks(app), cfg.RawRetention, nil),
 		Ready: func(ctx context.Context) error {
 			if err := app.Ping(ctx); err != nil {
 				return fmt.Errorf("app conn: %w", err)

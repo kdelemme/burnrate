@@ -64,7 +64,7 @@ func (l *loop) runCycle(ctx context.Context) {
 	l.lastCycle = start
 	if err != nil {
 		l.lastErr = err.Error()
-		l.logger.Error("worker cycle failed", slog.Any("err", err), slog.Duration("took", took))
+		l.logger.Error("worker cycle failed", slog.Any("err", err), slog.String("took", took.Round(time.Millisecond).String()))
 		return
 	}
 	l.lastSuccess = start
