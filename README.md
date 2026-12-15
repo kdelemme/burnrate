@@ -11,6 +11,8 @@ ClickHouse does the math (1-minute rollups, rolling windows, burn-down series). 
 - **Cheap edits**: changing the objective or window recomputes nothing. Changing the indicator triggers a backfill, then a switch-over.
 - **Safe user SQL**: fragments are validated (`EXPLAIN AST`, no subqueries, table functions or `;`) and run as a readonly ClickHouse user.
 
+![SLO detail page: error budget burn-down, SLI history and burn rates](docs/screenshots/slo-detail.png)
+
 ## Quickstart demo
 
 Requires Docker with Compose v2 and `make`.
