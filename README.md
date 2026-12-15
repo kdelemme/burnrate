@@ -131,3 +131,7 @@ deploy/clickhouse/                ClickHouse init (users, profiles, dev source t
 ## Status
 
 Early development. Definitions, rollups, backfill, summary and time-series views, and the web UI work. Budgeting variants beyond occurrences and multi-window burn-rate alerting with webhook, Slack and email channels are next.
+
+## License
+
+[MIT](LICENSE)
